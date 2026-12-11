@@ -56,6 +56,7 @@ Your app creates `VkInstance` and `VkDevice` (see `gvk::DeviceRequest` in
   writable `cacheDir`, `asyncCompile`, and `audio` in `GraciaContextDescriptor`. Check for null:
   `gracia_context_create` returns null on an incomplete device, and `gracia_splats_renderer_create`
   returns null if a Vulkan profiler or capture tool (such as RenderDoc or Nsight) is attached.
+- **No MSAA for splats:** Gaussian splats are antialiased on their own and need no antialiasing in any form. Keep `sampleCount` at `1` on splat targets unless regular scene geometry requires MSAA.
 - **Dynamic rendering:** Leave `GraciaRenderPass::renderPass` null for `vkCmdBeginRendering`; pass
   a real `VkRenderPass` and `subpass` only when your frame uses a render pass.
 - **Threading and teardown:** Call all functions of one context and its objects from one thread at
