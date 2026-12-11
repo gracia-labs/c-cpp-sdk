@@ -1,47 +1,40 @@
 # common
 
-The shared core of the example viewers. It is platform agnostic on purpose: no
-window system, no OpenXR, no UI toolkit. Both
-[desktop_viewer](../desktop_viewer/) and [xr_viewer](../xr_viewer/) link it
-as `gracia_demo_common`.
+Shared core of the example viewers (`gracia_demo_common`). It is platform-agnostic: no window
+system, no OpenXR, no Android glue, and no UI toolkit. All three examples —
+[`desktop_viewer`](../desktop_viewer/), [`xr_viewer`](../xr_viewer/), and
+[`android_viewer`](../android_viewer/) — link it.
 
-The split is by dependency, not by convenience. Everything here needs only the
-Gracia SDK, Vulkan and GLM. Anything that needs a window, a headset or an
-interface stays in the viewer that owns it.
+Everything here depends only on `gracia::sdk`, Vulkan (`volk` + headers), and GLM. Window, headset,
+Android lifecycle, and UI code stay in the viewer that owns them.
 
-```
+```text
 include/gracia_demo/
-  vk_common.hpp     Queue families, device create info, render pass, barriers
-  frame_ring.hpp    Command buffers and fences for the frames in flight
-  player.hpp        SDK context, scenes and the playback clock
-  scene.hpp         Scene + SceneGroup (static or MINT, late-settling metadata)
+  vk_common.hpp     Queue families, DeviceRequest, dynamic rendering helpers, barriers
+  frame_ring.hpp    Command buffers and fences for in-flight frames
+  camera.hpp        SceneCamera (over gracia::Camera) and CameraInput (orbit, look, pan, zoom, fly)
+  player.hpp        SDK context, scenes, audio setup, and playback clock
+  scene.hpp         Scene and SceneGroup (static, MINT, GRV, late metadata, viewpoints, portals)
   math3d.hpp        Bounding box helpers
 ```
 
-## What each part is for
+## Components
 
-**`vk_common`** builds the Vulkan device the same way for both viewers. The
-desktop viewer hands `DeviceRequest::info()` to `vkCreateDevice`, and the headset
-viewer hands the same structure to `xrCreateVulkanDeviceKHR`, which is why the
-extension list and the feature chain belong to an object with a lifetime rather
-than to a function. `createColorRenderPass` takes the final layout, which is the
-only difference between a window pass and an OpenXR pass.
+- **`vk_common`** builds `VkDeviceCreateInfo` for all three viewers: `desktop_viewer` and
+  `android_viewer` pass `DeviceRequest::info()` to `vkCreateDevice`, and `xr_viewer` passes it to
+  `xrCreateVulkanDeviceKHR` (so the extension list and feature chain live on an object with a clear
+  lifetime). `beginColorRendering` and `endColorRendering` handle dynamic rendering and layout
+  transitions (taking the target `finalLayout` for window present vs OpenXR swapchains).
+  `compute` queue family stays `~0u` so the SDK leaves the compute queue unused.
+- **`frame_ring`** manages command buffers and fences within the 3-frame SDK ring depth on graphics
+  queue index 0.
+- **`player`** owns the SDK context (`GRACIA_AUDIO_OUTPUT_DEVICE`), scenes, and the single playback
+  clock implementation (`SplatsPlayer::advance`). All playback rules live in
+  [`../../AGENTS.md`](../../AGENTS.md). Viewers pass draw-call `buffering` back with
+  `setBuffering()`, update `setListener()` from the camera, and read transport state.
 
-The compute queue is deliberately unused: the family index stays `~0u`, and the
-SDK leaves that queue handle null instead of creating one.
+## Add shared code
 
-**`frame_ring`** holds the command buffers and the fences. Stay at or below the
-SDK's per-frame ring depth of 3, and submit every frame on the one queue the SDK
-tracks.
-
-**`player`** owns the SDK context, the scenes and the playback clock. The clock
-rules are in [../../AGENTS.md](../../AGENTS.md), and this is the only copy of
-them: the client owns the clock, it steps on `dt` alone, and it parks only for a
-scrub or while a scene buffers. A viewer feeds it `setBuffering()` from the draw
-calls of the frame and reads the transport state back.
-
-## Adding to it
-
-Move something here when both viewers need it **and** it needs nothing but the
-SDK, Vulkan and GLM. A helper that reaches for GLFW, ImGui or OpenXR belongs to
-its viewer, however similar the two copies look.
+Place code here only when multiple viewers need it **and** it depends solely on `gracia::sdk`,
+Vulkan, and GLM. Helpers that touch GLFW, Dear ImGui, OpenXR, or `android_native_app_glue` stay in
+their own viewer.

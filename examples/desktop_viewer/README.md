@@ -1,123 +1,96 @@
 # desktop_viewer
 
-A Windows and Linux desktop viewer for Gracia scenes. The viewer uses **Vulkan** and **Dear
-ImGui**. It is the C/C++ counterpart to the Mac viewer of the Apple SDK. Open one
-or more scenes, orbit or fly around them, play volumetric video, and adjust the
-look of each scene.
+A Windows and Linux Vulkan + Dear ImGui viewer for Gracia scenes. Open local files or HTTP(S)
+streams, orbit, look, or fly around them, inspect depth, play volumetric video with `.grv` sound,
+and grade each scene.
 
 ## Features
 
-- **Multiple scenes at once** — open several files together. `mix` composites
-  them into one image. `split` shows one scene in each column that you can drag
-  (an A/B wipe that shares the camera). Press **M** to toggle.
-- **Static and video** — `.ply` / `.sog` / `.guf` static splats and `.mint`
-  volumetric video, plus HTTP(S) MINT streams (**File ▸ Open Stream…**).
-- **Transport** — for video: play/pause, a scrub bar and playback speed. The
-  play button becomes a spinner while the video cannot show the current time.
-- **Appearance for each scene** — Visibility and HSV (Hue / Saturation / Value)
-  grade sliders. Adjust the sliders for each scene, with Reset.
-- **Scene flags** — **File ▸ Set Flag…** sets an SDK flag (key + on/off) on the
-  loaded scene(s).
-- **Full camera** — trackball orbit, pan, dolly, and a WASD fly mode with
-  inertia. The camera frames the scene bounds automatically.
-
-The viewer recreates the renderer to match the splat budget when the scenes
-change: on load, on a mix or split switch, and when the real splat count of a
-video settles.
+- **Multiple scenes:** open several files together. `mix` composites them into one view; `split`
+  places each scene in a draggable column (press `M` to toggle).
+- **Static and video:** `.ply`, `.sog`, `.guf` (static), `.mint` and `.grv` (video), plus HTTP(S)
+  streams (**File -> Open Stream...**). Local head-hashed `.grv` files load `<file>.head`
+  automatically.
+- **Transport:** play/pause (with buffering spinner), continuous scrub slider, playback speed
+  (`0.1x`–`4.0x`), and volume (`0`–`1`).
+- **Sound:** plays `.grv` audio on the default playback device with the listener at the camera
+  (stops while paused/scrubbed/buffered; plays at speeds `0.5`–`2.0`).
+- **Camera and portals:** Orbit and free-look (`Look`) modes (menu bar toggle or `C`), pan, zoom,
+  and WASD/RF/QE fly with inertia. Single `.grv` scenes frame on `portalBBox`, start at
+  `DISPLAY` viewpoint, orbit about `pivot`, and apply `portalFollow` in `mix` layout.
+- **Depth view:** **View -> Depth as color** resolves splat depth through `SdkDepthResolver`, and
+  **View -> Linearize depth** (`L`) linearizes display depth.
+- **Appearance and flags:** Visibility and HSV sliders for each scene (with Reset), **File -> Set Flag...**,
+  and **File -> Clear Network Cache**.
 
 ## Playback rules
 
-These rules make the difference between a smooth player and one that flickers.
-[`../../AGENTS.md`](../../AGENTS.md) holds the same list with the symptom of each
-mistake.
+[`../../AGENTS.md`](../../AGENTS.md) is the authoritative rule list and symptom guide. In summary:
 
-**The client owns the clock.** The player owns time, always. The SDK never moves
-the playhead. `setTime()` is legal at any moment, and a scene that buffers accepts
-a new time too. The playhead steps with `dt` alone. Decode state is status for the
-HUD, and it never gates the clock, with one exception: while a scene buffers, the
-player does not add `dt`. The screen cannot show the new time yet, so the step
-only makes the playhead run away from the picture.
-
-**A scrub takes the clock.** While the user holds the scrub bar, the bar sets the
-playhead, and `dt` does not. The player holds that state for the full drag, not
-only for the frames with a new value. Between two pointer moves the clock stays
-parked. `seek()` calls `setTime()` at once, because the UI runs after `advance()`
-and before `prepare()`. A deferred seek draws the time of the last step instead of
-the time of the request. Both mistakes make the screen alternate between two
-moments of the video.
-
-**Draw each frame, also while a scene buffers.** The SDK keeps the last decoded
-frame on its display slot, so the draw calls hold the picture still. A skipped
-draw gives a black frame, because the render pass clears the swapchain image. A
-rewind sets and clears `buffering` many times, so a skipped draw flickers.
-`buffering` drives the HUD only. The draw depends on the color view alone.
-
-**Hold the draw calls until the GPU is done.** The viewer keeps one `FrameDraws`
-for each in-flight slot, and it clears a slot only after the fence of that slot
-signals. It uses three frames at a time, which matches the per-frame ring depth of
-the SDK, and it submits and presents on the queue that the SDK tracks.
-
-**Expect late metadata.** A stream reports `duration == 0`, an empty bounding box,
-and a placeholder splat budget until the metadata lands. The viewer pumps the
-scene, watches `isSettled()`, then rebuilds the renderers on the real budget, sets
-the playback range, and frames the camera again.
-
-**Keep the scrub bar continuous.** Dear ImGui rounds the value of a slider to the
-precision of the display format, so `"%.1fs"` gives steps of 100 ms. The transport
-sets `ImGuiSliderFlags_NoRoundToFormat` and reads the drag state with
-`ImGui::IsItemActive()`.
+- The client owns the clock (`SplatsPlayer::advance`), steps `dt` only when not buffered or
+  scrubbed, holds scrub state for the entire `ImGui::IsItemActive()` drag with
+  `ImGuiSliderFlags_NoRoundToFormat`, and calls `setTime()` immediately inside `seek()`.
+- Draw every frame whenever `!draws.color.empty() && bool(draws.color[0])`, even when `buffering`
+  is true, because the dynamic rendering scope clears the swapchain image.
+- Hold each slot's `DrawCalls` until its fence signals (at most 3 frames in flight on graphics
+  queue 0), wait for idle before scene or renderer swaps, and rebuild renderers when late metadata
+  settles.
+- Set video speed and audio listener every frame from clock state and camera pose.
 
 ## Build
 
-From the SDK root (`public/c-cpp-sdk`):
+From the SDK root (all dependencies resolve offline from `deps/`):
 
 ```sh
 cmake -S . -B build
-cmake --build build --config Release
+cmake --build build --config Release --target desktop_viewer
 ```
 
-The executable goes into `build/bin/`. With a multi-config generator, the
-executable goes into a subfolder for the configuration, for example
-`build/bin/Release/`. The build copies `gracia_sdk.dll` next to it.
-
-> The first configure downloads GLFW, Dear ImGui, GLM, the Vulkan headers, and
-> volk with CPM. Thus it needs network access.
+The executable lands in `build/bin/` (or `build/bin/Release/` on multi-config generators) with
+`gracia_sdk.dll` / `libgracia_sdk.so` copied next to it.
 
 ## Run
 
 ```sh
-desktop_viewer.exe [scene ...] [options]
+desktop_viewer [scene ...] [options]
 ```
 
-Pass one or more scene files. Or start with none, and **drag and drop** files
-onto the window (two or more files open in split mode). The supported formats are
-`.ply`, `.sog`, `.guf`, and `.mint`.
+Pass one or more local files, or drag and drop files onto the window (two or more open in `split`
+mode). Supported formats: `.ply`, `.sog`, `.guf`, `.mint`, `.grv`.
 
-Options: `--split`, `--stream <url>`, `--token <t>`, `--zoom <f>`, `--seek <s>`.
+Options:
+
+- `--split` — open multiple local scenes in split layout
+- `--stream <url>` — open an HTTP(S) stream (MINT with `--token` or `.mint` path; otherwise `.grv`)
+- `--token <t>` — token for a Gracia MINT stream
+- `--head <file>` — head file for a head-hashed `.grv` stream
+- `--zoom <f>` — initial zoom factor (local files)
+- `--seek <s>` — start paused at `s` seconds (local files)
 
 ### Controls
 
-| Input                 | Action                              |
-|-----------------------|-------------------------------------|
-| Left drag             | Orbit                               |
-| Right / Alt drag      | Pan                                 |
-| Scroll                | Zoom (fly-speed while flying)       |
-| W A S D / R F / Q E   | Fly: move / up-down / roll          |
-| Shift                 | Sprint                              |
-| Space                 | Play / pause video                  |
-| 0                     | Reset framing                       |
-| M                     | Toggle mix / split                  |
+| Input | Action |
+| --- | --- |
+| Left drag | Orbit or Look (or drag split divider) |
+| Right / Middle / Alt + left drag | Pan |
+| Scroll | Zoom (or adjust fly speed) |
+| `W A S D` / `R F` / `Q E` | Fly move / up-down / roll |
+| `Shift` | Sprint |
+| `Space` | Play / pause video |
+| `0` | Reset camera to start view |
+| `C` | Toggle Orbit / Look camera mode |
+| `M` | Toggle mix / split layout |
+| `L` | Toggle linearized depth view |
 
 ## Layout
 
-```
+```text
 src/
-  main.cpp          Window, ImGui (HUD/transport/appearance/menus), input, loop
-  vk_context.*      Surface, swapchain and present
-  splat_viewer.*    Layout, renderers, camera and appearance
-  camera.*          SceneCamera + CameraInput (trackball + fly + inertia)
-  split_layout.hpp  Column ratios, divider drag, scissor rects
+  main.cpp          Window, ImGui (HUD, menus, transport, appearance), input, main loop
+  vk_context.*      Surface, swapchain, and present
+  splat_viewer.*    Layout, renderers, depth resolver, camera, and appearance
+  split_layout.hpp  Column ratios, divider drag, and scissor rects
 ```
 
-The Vulkan device setup, the frame ring, the scenes and the playback clock live
-in [`examples/common`](../common/), shared with the headset viewer.
+Shared Vulkan setup, frame ring, camera, scenes, and playback clock live in
+[`examples/common`](../common/).

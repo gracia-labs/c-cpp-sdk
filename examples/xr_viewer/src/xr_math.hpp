@@ -3,11 +3,13 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <glm/gtc/type_ptr.hpp>
 
 #include <openxr/openxr.h>
 
 #include <cmath>
 
+#include <gracia/SDK.hpp>
 #include <gracia_demo/math3d.hpp>
 
 // Reverse-Z projection from an asymmetric XrFovf, in the layout
@@ -46,6 +48,24 @@ inline glm::mat4 xrPose(const XrPosef& pose) {
   glm::mat4 m = glm::mat4_cast(glm::normalize(q));
   m[3] = glm::vec4(pose.position.x, pose.position.y, pose.position.z, 1.0f);
   return m;
+}
+
+// The head between the two eyes, as camera-to-world: the listener of the sound.
+inline glm::mat4 xrHead(const XrPosef& left, const XrPosef& right) {
+  const auto quat = [](const XrQuaternionf& q) { return glm::quat(q.w, q.x, q.y, q.z); };
+  const glm::quat q = glm::slerp(quat(left.orientation), quat(right.orientation), 0.5f);
+  glm::mat4 m = glm::mat4_cast(glm::normalize(q));
+  m[3] = glm::vec4((left.position.x + right.position.x) * 0.5f,
+                   (left.position.y + right.position.y) * 0.5f,
+                   (left.position.z + right.position.z) * 0.5f, 1.0f);
+  return m;
+}
+
+// A VR viewpoint at full size (GRACIA_VIEWPOINT_VR of SDK.h): the eye of the
+// pose goes where `head` is at the first frame, upright, in its heading. The
+// headset keeps its tilt, and a runtime can put the origin of its space anywhere.
+inline glm::mat4 placeAtViewpoint(const GraciaPose& pose, const glm::mat4& head) {
+  return glm::make_mat4(gracia::vrPlacement(pose, glm::value_ptr(head)).data());
 }
 
 // The user stands at the origin, so move the scene in front of them. Feed this

@@ -35,12 +35,16 @@ add_library(volk STATIC "${volk_SOURCE_DIR}/volk.c")
 target_include_directories(volk PUBLIC "${volk_SOURCE_DIR}")
 target_link_libraries(volk PUBLIC Vulkan::Headers)
 target_compile_definitions(volk PUBLIC VK_NO_PROTOTYPES)
+if(ANDROID)
+  target_compile_definitions(volk PUBLIC VK_USE_PLATFORM_ANDROID_KHR)
+endif()
 
 # --- The shared viewer core ---------------------------------------------------
 # Platform agnostic on purpose: no window system, no OpenXR, no UI toolkit. It
 # holds what a Gracia viewer needs whatever it draws into — the Vulkan device
 # setup, the frame ring, the scenes, and the playback clock.
 add_library(gracia_demo_common STATIC
+  src/camera.cpp
   src/scene.cpp
   src/player.cpp
   src/vk_common.cpp

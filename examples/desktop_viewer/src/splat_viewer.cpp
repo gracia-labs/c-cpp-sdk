@@ -19,9 +19,10 @@ bool SplatViewer::loadScenes(const std::vector<std::filesystem::path>& paths,
   return afterLoad(layout);
 }
 
-bool SplatViewer::loadStream(const std::string& url, const std::string& token) {
+bool SplatViewer::loadStream(const std::string& url, const std::string& token,
+                             const std::vector<uint8_t>& head) {
   ctx_.waitIdle();
-  if (!player_.loadStream(url, token)) return false;
+  if (!player_.loadStream(url, token, head)) return false;
   return afterLoad(SceneLayout::Mix);
 }
 
@@ -72,16 +73,21 @@ void SplatViewer::setLayout(SceneLayout layout) {
   split_.reset(layout_ == SceneLayout::Split ? (int)player_.sceneCount() : 0);
 }
 
+// Frames the box about the pivot of a .grv, then starts at its display viewpoint.
 void SplatViewer::reframe() {
   SceneGroup* group = player_.group();
   if (!group) return;
   const BBox full = group->boundingBox();
-  if (!full.valid()) {
-    camera_.setBBox(full, full, autoFrames_);
-    return;
-  }
-  const BBox subject = group->adaptiveBBox();
-  camera_.setBBox(full, subject.valid() ? subject : full, autoFrames_);
+  const auto pivot = group->pivot();
+  const auto portalBox = group->portalBBox();
+  const BBox adaptive = group->adaptiveBBox();
+  const BBox subject = portalBox ? *portalBox : (adaptive.valid() ? adaptive : full);
+  camera_.setBBox(full, subject, pivot, autoFrames_);
+  const auto viewpoint = group->viewpoint(GRACIA_VIEWPOINT_DISPLAY);
+  if (!autoFrames_ || !viewpoint) return;
+  const float* p = viewpoint->position;
+  const float* q = viewpoint->rotation;  // {x, y, z, w}
+  camera_.place(glm::vec3(p[0], p[1], p[2]), glm::quat(q[3], q[0], q[1], q[2]));
 }
 
 void SplatViewer::applyAppearance() {
@@ -121,22 +127,21 @@ void SplatViewer::prepare(const Frame& frame) {
   const auto& scenes = group->scenes();
   const float aspect = (float)frame.extent.width / (float)frame.extent.height;
   const RenderView view = camera_.renderView(aspect, (float)frame.extent.height);
+  player_.setListener(view.cameraToWorld);
   const uint32_t w = frame.extent.width, h = frame.extent.height;
 
   const GraciaRendererSplatsPass pass =
       makeSplatsPass(GRACIA_COLOR_FORMAT_RGBA8_UNORM, GRACIA_STEREO_MODE_MULTIPASS);
-  glm::mat4 proj = view.projection;
-  glm::mat4 cam = view.cameraToWorld;
-  glm::mat4 loco(1.0f);
-  float* projections[2] = {glm::value_ptr(proj), glm::value_ptr(proj)};
-  float* viewTransforms[2] = {glm::value_ptr(cam), glm::value_ptr(cam)};
+  const glm::mat4 loco(1.0f);
+  const float* projections[2] = {glm::value_ptr(view.projection), glm::value_ptr(view.projection)};
+  const float* viewTransforms[2] = {glm::value_ptr(view.cameraToWorld), glm::value_ptr(view.cameraToWorld)};
 
   // The SDK's compute prep goes into this frame's buffer, before the render
   // pass; vk_context barriers it before the draws replay.
   GraciaCommandBuffer gcb{};
   gcb.handle = frame.cmd;
   auto renderInto = [&](SceneRenderer& r,
-                        const std::vector<Scene::RenderRef>& objs) {
+                        std::span<const Scene::RenderRef> objs) {
     return r.splats.render(objs, projections, viewTransforms, glm::value_ptr(loco), w, h,
                            false, pass, nullptr, nullptr, gcb);
   };
@@ -146,10 +151,11 @@ void SplatViewer::prepare(const Frame& frame) {
     objs.reserve(scenes.size());
     for (const auto& s : scenes) objs.push_back(s->renderRef());
     draws[0].splats = renderInto(renderers_[0], objs);
+    if (const auto follow = group->portalFollow()) camera_.follow(*follow);
   } else {
     for (size_t i = 0; i < n && i < scenes.size(); ++i) {
-      std::vector<Scene::RenderRef> objs{scenes[i]->renderRef()};
-      draws[i].splats = renderInto(renderers_[i], objs);
+      const Scene::RenderRef ref = scenes[i]->renderRef();
+      draws[i].splats = renderInto(renderers_[i], {&ref, 1});
     }
   }
 
@@ -159,18 +165,18 @@ void SplatViewer::prepare(const Frame& frame) {
     auto& dc = fd.splats;
     // Draw while buffering too: the SDK holds the last decoded frame, so the
     // picture freezes instead of blanking. `buffering` is HUD state, not a gate.
-    fd.haveColor = !dc.color.views.empty() && dc.color.views[0].has_value();
+    fd.haveColor = !dc.color.empty() && bool(dc.color[0]);
     anyBuffering = anyBuffering || dc.buffering;
 
     // Resolve the splat depth data into a color draw call executed in record().
-    if (depthAsColor_ && fd.haveColor && !dc.depth.views.empty() &&
-        dc.depth.views[0].has_value()) {
-      gracia::DrawCall* depthView = &dc.depth.views[0].value();
+    if (depthAsColor_ && fd.haveColor && !dc.depth.empty() && dc.depth[0]) {
+      gracia::DrawCall* depthView = &dc.depth[0];
       // Linearizing spreads over near/far, so fit the projection to the subject.
-      glm::mat4 resolveProj = depthLinear_ ? camera_.subjectProjection() : proj;
+      const glm::mat4 resolveProj = depthLinear_ ? camera_.subjectProjection() : view.projection;
+      const float* resolveProjPtr = glm::value_ptr(resolveProj);
       fd.resolve = renderers_[i].resolver.render(
-          {depthView}, dc.depth.stereo.value_or(GRACIA_STEREO_MODE_MULTIPASS),
-          w, h, {glm::value_ptr(resolveProj)},
+          std::span(&depthView, 1), dc.depth.stereo.value_or(GRACIA_STEREO_MODE_MULTIPASS),
+          w, h, std::span(&resolveProjPtr, 1),
           GRACIA_COLOR_FORMAT_RGBA8_UNORM, GRACIA_DEPTH_FORMAT_UNDEFINED, depthLinear_, gcb);
     }
   }
@@ -186,10 +192,10 @@ void SplatViewer::record(const Frame& frame, VkCommandBuffer cmd) {
     GraciaRenderPass rp{};
     rp.commandBuffer = cmd;
     auto& rc = draws[i].resolve.color;
-    if (depthAsColor_ && !rc.views.empty() && rc.views[0].has_value())
-      rc.views[0]->execute(rp);
+    if (depthAsColor_ && !rc.empty() && rc[0])
+      rc[0].execute(rp);
     else
-      draws[i].splats.color.views[0]->execute(rp);
+      draws[i].splats.color[0].execute(rp);
   };
 
   if (layout_ == SceneLayout::Mix) {

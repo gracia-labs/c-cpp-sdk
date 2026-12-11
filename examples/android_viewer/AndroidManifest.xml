@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Pure native viewer app: no Java code and no VR category, so a headset shows it in a 2D panel. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.gracia.android_viewer"
+    android:versionCode="1"
+    android:versionName="1.0">
+  <uses-sdk android:minSdkVersion="32" android:targetSdkVersion="32" />
+  <uses-feature android:name="android.hardware.vulkan.version" android:version="0x403000" android:required="true" />
+  <uses-permission android:name="android.permission.INTERNET" />
+  <application
+      android:label="Gracia Viewer"
+      android:hasCode="false"
+      android:debuggable="true"
+      android:extractNativeLibs="true">
+    <activity
+        android:name="android.app.NativeActivity"
+        android:exported="true"
+        android:screenOrientation="sensorLandscape"
+        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode|density"
+        android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+      <meta-data android:name="android.app.lib_name" android:value="android_viewer" />
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>
