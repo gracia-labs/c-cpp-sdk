@@ -95,9 +95,11 @@ if(GRACIA_BUILD_EXAMPLES)
     add_subdirectory(examples/common)
     add_subdirectory(examples/android_viewer)
   elseif(GRACIA_SDK_PLATFORM MATCHES "^(windows|linux-.*)$")
-    # A Linux example holds its C++ runtime, as the library does, and needs no libstdc++ of the system.
+    # A desktop example holds its C++ runtime, as the library does, and needs none of the system.
     if(GRACIA_SDK_PLATFORM MATCHES "^linux-")
       add_link_options(-static-libstdc++ -static-libgcc)
+    elseif(MSVC)
+      set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     endif()
     add_subdirectory(examples/common)   # shared viewer core, used by the examples
     add_subdirectory(examples/desktop_viewer)

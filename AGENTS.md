@@ -132,6 +132,7 @@ cmake -S . -B build
 cmake --build build --config Release --target desktop_viewer
 build/bin/Release/desktop_viewer.exe scene.mint     # Linux: build/bin/desktop_viewer
 build/bin/Release/desktop_viewer.exe scene.grv
+bun run build:windows                               # package prebuilt/windows.zip on Windows
 ```
 
 Test scrub rewind, end-of-clip loop, `a.mint b.sog` (mix), `a.mint b.mint --split`, and `.grv`

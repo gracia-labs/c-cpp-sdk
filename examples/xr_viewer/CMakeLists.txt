@@ -28,6 +28,12 @@ CPMAddPackage(
     "BUILD_CONFORMANCE_TESTS OFF"
 )
 
+# OpenXR forces /MD on a static openxr_loader; match the runtime of the examples.
+if(MSVC AND CMAKE_MSVC_RUNTIME_LIBRARY)
+  set_target_properties(openxr_loader PROPERTIES
+    MSVC_RUNTIME_LIBRARY "${CMAKE_MSVC_RUNTIME_LIBRARY}")
+endif()
+
 # --- The demo executable ------------------------------------------------------
 add_executable(xr_viewer
   src/main.cpp

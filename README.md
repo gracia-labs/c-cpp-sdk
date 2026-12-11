@@ -40,12 +40,14 @@ examples/
   desktop_viewer/              Vulkan + Dear ImGui desktop scene viewer
   xr_viewer/                   OpenXR + Vulkan stereo headset viewer
   android_viewer/              Vulkan NativeActivity touch viewer for Android
-package.json                   build:linux and run:android Bun commands
+package.json                   build:linux, build:windows, and run:android Bun commands
 prebuilt/
+  windows.zip                  Ready-to-run Windows x64 examples (desktop_viewer.exe, xr_viewer.exe)
   linux-x86_64.zip             Ready-to-run Linux examples (x86_64)
   linux-aarch64.zip            Ready-to-run Linux examples (aarch64)
 scripts/
   build-linux.js               Builds prebuilt/linux-<cpu>.zip in Docker
+  build-windows.js             Builds prebuilt/windows.zip on Windows
   run-android.js               Builds, signs, installs, and launches android_viewer
 ```
 
@@ -139,7 +141,23 @@ cmake --build build --config Release
 The example targets copy `gracia_sdk.dll` (Windows) or `libgracia_sdk.so` (Linux) next to their
 executables automatically.
 
-## Linux Docker build
+## Prebuilt desktop archives
+
+### Windows
+
+`build:windows` builds `desktop_viewer.exe` and `xr_viewer.exe` on Windows with the static CRT
+(`/MT`) and writes `prebuilt/windows.zip`:
+
+```sh
+bun run build:windows
+```
+
+- **Requires:** Windows, CMake 3.21+, Visual Studio (MSVC), and [Bun](https://bun.sh).
+- **Output:** `prebuilt/windows.zip` with `gracia_sdk.dll`, `desktop_viewer.exe`, and
+  `xr_viewer.exe`. No Visual C++ Redistributable is required. Extract the archive and start either
+  executable from that directory.
+
+### Linux (Docker)
 
 `build:linux` builds `desktop_viewer` and `xr_viewer` in Docker and writes `prebuilt/linux-<cpu>.zip`
 (`x86_64` by default):

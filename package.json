@@ -2,6 +2,7 @@
   "private": true,
   "scripts": {
     "build:linux": "bun scripts/build-linux.js",
+    "build:windows": "bun scripts/build-windows.js",
     "run:android": "bun scripts/run-android.js"
   }
 }
