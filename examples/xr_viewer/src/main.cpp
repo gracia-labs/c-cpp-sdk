@@ -66,7 +66,7 @@ Options parseArgs(int argc, char** argv) {
 
 void usage() {
   std::printf(
-      "usage: xr_viewer <scene.ply|.sog|.guf|.mint> [more scenes ...]\n"
+      "usage: xr_viewer <scene.ply|.sog|.guf|.mint|.grv> [more scenes ...]\n"
       "       [--stream <url>] [--token <t>] [--seek <s>]\n"
       "       [--scale <m>] [--distance <m>] [--height <m>]\n");
 }
@@ -102,9 +102,9 @@ int main(int argc, char** argv) {
   viewer.placeScene(opts.scale, opts.distance, opts.height);
   if (opts.seek >= 0) viewer.player().seek(opts.seek);
 
-  // A stream has no budget until its metadata lands.
-  if (const uint32_t budget = viewer.player().splatsBudget())
-    std::printf("%u splats budgeted.\n", budget);
+  // A stream has no splat count until its metadata lands.
+  if (const uint32_t count = viewer.player().splatsCount())
+    std::printf("%u splats.\n", count);
   std::printf("Put the headset on.\n");
 
   XrTime lastDisplayTime = 0;

@@ -25,6 +25,7 @@ CPMAddPackage(
     "GLFW_BUILD_TESTS OFF"
     "GLFW_BUILD_EXAMPLES OFF"
     "GLFW_INSTALL OFF"
+    "USE_MSVC_RUNTIME_LIBRARY_DLL OFF"
 )
 
 CPMAddPackage(
@@ -64,7 +65,6 @@ add_executable(desktop_viewer
   src/main.cpp
   src/vk_context.cpp
   src/splat_viewer.cpp
-  src/camera.cpp
 )
 
 target_link_libraries(desktop_viewer PRIVATE

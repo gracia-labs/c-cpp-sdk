@@ -1,5 +1,7 @@
 #include <gracia_demo/player.hpp>
 
+#include <glm/gtc/type_ptr.hpp>
+
 #include <algorithm>
 #include <system_error>
 
@@ -19,7 +21,7 @@ bool SplatsPlayer::initSdk(const gvk::Gpu& gpu,
   std::filesystem::create_directories(cacheDir, ec);
   cacheDir_ = cacheDir;
 
-  GraciaContextDescriptor desc{};
+  GraciaContextDesc desc{};
   desc.getInstanceProcAddr = vkGetInstanceProcAddr;
   desc.instance = gpu.instance;
   desc.physicalDevice = gpu.physicalDevice;
@@ -27,6 +29,8 @@ bool SplatsPlayer::initSdk(const gvk::Gpu& gpu,
   desc.graphicsQueueFamilyIndex = gpu.queues.graphics;
   desc.computeQueueFamilyIndex = gpu.queues.compute;
   desc.transferQueueFamilyIndex = gpu.queues.transfer;
+  // The SDK plays the sound of each .grv on the default playback device.
+  desc.audio.output = GRACIA_AUDIO_OUTPUT_DEVICE;
 
   sdk_ = std::make_unique<gracia::Context>(desc, cacheDir);
   if (!*sdk_) {
@@ -48,7 +52,7 @@ bool SplatsPlayer::loadScenes(const std::vector<std::filesystem::path>& paths) {
   // Build every scene before tearing down, so a bad file leaves the current one.
   std::vector<std::unique_ptr<Scene>> scenes;
   for (const auto& p : paths) {
-    auto s = Scene::create(sdk_.get(), p);
+    auto s = Scene::create(*sdk_, p);
     if (!s) {
       lastError_ = "failed to load " + p.filename().string();
       return false;
@@ -65,7 +69,7 @@ bool SplatsPlayer::loadStream(const std::string& url, const std::string& token) 
     lastError_ = "SDK not initialized";
     return false;
   }
-  auto s = Scene::createStream(sdk_.get(), url, token);
+  auto s = Scene::createStream(*sdk_, url, token);
   if (!s) {
     lastError_ = "failed to open stream";
     return false;
@@ -82,9 +86,10 @@ void SplatsPlayer::install(std::vector<std::unique_ptr<Scene>> scenes) {
   isPlaying_ = true;
   renderBuffering_ = false;
   isScrubbing_ = false;
-  isReady_ = !group_->hasVideo();
+  isReady_ = group_->isSettled();
   appliedSettle_ = group_->isSettled();
   settledPending_ = false;
+  group_->setVolume(volume_);
   if (group_->duration() > 0) group_->setPlaybackRange(0, group_->duration());
 }
 
@@ -118,22 +123,27 @@ void SplatsPlayer::seek(double t) {
 }
 
 void SplatsPlayer::advance(float dt) {
-  if (group_ && group_->hasVideo()) {
+  if (!group_) return;
+  if (group_->hasDynamic()) {
     // Client owns the clock: dt only, parked while scrubbing or buffering.
-    if (isPlaying_ && !isScrubbing_ && !isBuffering() && group_->duration() > 0) {
+    const bool moves =
+        isPlaying_ && !isScrubbing_ && !isBuffering() && group_->duration() > 0;
+    if (moves) {
       playhead_ += dt * playbackSpeed_;
       if (playhead_ >= group_->duration()) playhead_ = 0;
     }
     group_->setTime(playhead_);
-    // isReady_ comes from the decoder, not the draw calls: a viewer that skips a
-    // frame would never report it and the stream deadlocks. AGENTS.md rule 4.
-    isReady_ = group_->pump();
+    // The sound follows the clock: it stops while the clock parks.
+    group_->setSpeed(moves ? playbackSpeed_ : 0.0);
   }
+  // isReady_ comes from pump(), not the draw calls: a viewer that skips a frame
+  // would never report it and an async load or stream deadlocks. AGENTS.md rule 4.
+  isReady_ = group_->pump();
 
-  if (group_ && !appliedSettle_ && group_->isSettled()) {
+  if (!appliedSettle_ && group_->isSettled()) {
     appliedSettle_ = true;
     settledPending_ = true;
-    group_->setPlaybackRange(0, group_->duration());
+    if (group_->duration() > 0) group_->setPlaybackRange(0, group_->duration());
   }
 }
 
@@ -144,9 +154,31 @@ bool SplatsPlayer::consumeSettled() {
 }
 
 std::string SplatsPlayer::sceneName(size_t i) const {
-  return (group_ && i < group_->size()) ? group_->scenes()[i]->name() : std::string();
+  return (group_ && i < group_->size()) ? group_->scenes()[i]->name : std::string();
 }
 
 void SplatsPlayer::setFlag(const std::string& key, bool value) {
   if (group_) group_->setFlag(key, value);
+}
+
+void SplatsPlayer::setListener(const glm::mat4& cameraToWorld) {
+  if (sdk_) sdk_->setListener(glm::value_ptr(cameraToWorld));
+}
+
+void SplatsPlayer::setVolume(float v) {
+  volume_ = std::clamp(v, 0.0f, 1.0f);
+  if (group_) group_->setVolume(volume_);
+}
+
+std::string SplatsPlayer::sceneProblem() const {
+  // A status is only valid after pump() gives false: pump() reads the head.
+  if (!group_ || isReady_) return {};
+  for (const auto& s : group_->scenes()) {
+    switch (s->sdk.status()) {
+      case GRACIA_SCENE_STATUS_FAILED: return s->name + " does not play";
+      case GRACIA_SCENE_STATUS_UNSUPPORTED: return s->name + " needs a newer SDK";
+      default: break;
+    }
+  }
+  return {};
 }

@@ -3,10 +3,10 @@
 #include "vk_context.hpp"
 
 #include <gracia/SDK.hpp>
+#include <gracia_demo/camera.hpp>
 #include <gracia_demo/player.hpp>
 #include <gracia_demo/scene.hpp>
 
-#include "camera.hpp"
 #include "split_layout.hpp"
 
 #include <array>
@@ -26,8 +26,8 @@ struct SceneAppearance {
 
 // A splats renderer paired with its depth resolver: one per scene in Split, one in Mix.
 struct SceneRenderer {
-  gracia::SdkSplatsRenderer splats;
-  gracia::SdkDepthResolver resolver;
+  gracia::Renderer splats;
+  gracia::DepthResolver resolver;
 };
 
 // One SceneRenderer's draws for a single in-flight frame.

@@ -130,6 +130,7 @@ void onKey(GLFWwindow* w, int key, int, int action, int mods) {
   switch (key) {
     case GLFW_KEY_SPACE: a.viewer->player().togglePlay(); break;
     case GLFW_KEY_0: a.viewer->camera().reset(); break;
+    case GLFW_KEY_C: a.viewer->camera().setFreeLook(!a.viewer->camera().freeLook()); break;
     case GLFW_KEY_M: a.viewer->toggleLayout(); break;
     case GLFW_KEY_D: a.viewer->toggleDepthAsColor(); break;
     case GLFW_KEY_L: a.viewer->toggleDepthLinear(); break;
@@ -152,8 +153,8 @@ void onDrop(GLFWwindow* w, int count, const char** paths) {
 std::vector<std::filesystem::path> openFileDialog() {
   std::vector<std::filesystem::path> out;
   for (const std::string& file :
-       pfd::open_file("Open one or more .ply, .sog, .guf or .mint scenes", "",
-                      {"Gracia scenes", "*.ply *.sog *.guf *.mint", "All files", "*"},
+       pfd::open_file("Open one or more .ply, .sog, .guf, .mint or .grv scenes", "",
+                      {"Gracia scenes", "*.ply *.sog *.guf *.mint *.grv", "All files", "*"},
                       pfd::opt::multiselect)
            .result())
     out.push_back(utf8Path(file));
@@ -202,8 +203,20 @@ void drawMenuBar(SplatViewer& viewer, bool& openStream, bool& openFlag) {
       viewer.toggleDepthAsColor();
     if (ImGui::MenuItem("Linearize depth", "L", viewer.depthLinear(), viewer.depthAsColor()))
       viewer.toggleDepthLinear();
+    ImGui::Separator();
+    const bool freeLook = viewer.camera().freeLook();
+    if (ImGui::MenuItem("Orbit camera", "C", !freeLook))
+      viewer.camera().setFreeLook(false);
+    if (ImGui::MenuItem("Look camera", "C", freeLook))
+      viewer.camera().setFreeLook(true);
     ImGui::EndMenu();
   }
+  ImGui::Separator();
+  ImGui::TextDisabled("Camera:");
+  int camMode = viewer.camera().freeLook() ? 1 : 0;
+  ImGui::RadioButton("Orbit", &camMode, 0);
+  ImGui::RadioButton("Look", &camMode, 1);
+  viewer.camera().setFreeLook(camMode == 1);
   ImGui::EndMainMenuBar();
 }
 
@@ -218,7 +231,7 @@ void drawHUD(SplatViewer& viewer, float fps) {
   ImGui::Begin("HUD", nullptr, flags);
   if (!p.hasScenes()) {
     ImGui::TextUnformatted(
-        "Drop .ply / .sog / .guf / .mint files here, or File > Open.");
+        "Drop .ply / .sog / .guf / .mint / .grv files here, or File > Open.");
   } else {
     std::string names;
     for (size_t i = 0; i < p.sceneCount(); ++i) {
@@ -230,11 +243,13 @@ void drawHUD(SplatViewer& viewer, float fps) {
             ? (viewer.layout() == SceneLayout::Split ? " [split]" : " [mix]")
             : "";
     ImGui::Text("%s%s", names.c_str(), layout);
-    ImGui::Text("%u / %u splats", viewer.visibleSplats(), p.splatsBudget());
+    ImGui::Text("%u / %u splats", viewer.visibleSplats(), p.splatsCount());
     ImGui::Text("%.0f fps  ·  GPU %.0f MB", fps, (double)p.gpuBytes() / 1e6);
   }
   if (!p.lastError().empty())
     ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "%s", p.lastError().c_str());
+  if (const std::string problem = p.sceneProblem(); !problem.empty())
+    ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "%s", problem.c_str());
   ImGui::End();
 }
 
@@ -282,7 +297,7 @@ void drawSpinner() {
 
 void drawTransport(SplatViewer& viewer) {
   SplatsPlayer& p = viewer.player();
-  if (!p.hasVideo()) return;
+  if (!p.hasDynamic()) return;
   const ImGuiViewport* vp = ImGui::GetMainViewport();
   ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + 10, vp->WorkPos.y + vp->WorkSize.y - 58),
                           ImGuiCond_Always);
@@ -300,7 +315,7 @@ void drawTransport(SplatViewer& viewer) {
 
   float t = (float)p.playhead();
   const float dur = (float)p.duration();
-  ImGui::SetNextItemWidth(vp->WorkSize.x * 0.55f);
+  ImGui::SetNextItemWidth(vp->WorkSize.x * 0.45f);
   // NoRoundToFormat: otherwise "%.1fs" quantizes the playhead to 100ms steps.
   const bool moved = ImGui::SliderFloat("##time", &t, 0.0f, dur > 0 ? dur : 1.0f,
                                         "%.1fs", ImGuiSliderFlags_NoRoundToFormat);
@@ -310,10 +325,15 @@ void drawTransport(SplatViewer& viewer) {
   ImGui::SameLine();
   ImGui::Text("%.1f / %.1f s", p.playhead(), p.duration());
   ImGui::SameLine();
+  // The sound of a .grv plays only at a speed from 0.5 to 2.
   float speed = (float)p.playbackSpeed();
   ImGui::SetNextItemWidth(120);
   if (ImGui::SliderFloat("speed", &speed, 0.1f, 4.0f, "%.1f×"))
     p.setPlaybackSpeed(speed);
+  ImGui::SameLine();
+  float volume = p.volume();
+  ImGui::SetNextItemWidth(100);
+  if (ImGui::SliderFloat("volume", &volume, 0.0f, 1.0f, "%.2f")) p.setVolume(volume);
   ImGui::End();
 }
 
